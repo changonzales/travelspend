@@ -1095,15 +1095,13 @@
     }
 
     /* =========================================================================
-       10. iOS BOTTOM SHEET MODALS (SWIPE-DOWN DISMISSIBLE & ZERO-FLASH)
+       10. iOS BOTTOM SHEET MODALS (SMOOTH GPU SWIPE-DOWN, ZERO BLUR FLASH)
        ========================================================================= */
     .ios-sheet-backdrop {
       position: fixed;
       inset: 0;
       z-index: 100;
       background: rgba(0, 0, 0, 0.36);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
       display: none;
       pointer-events: none;
       visibility: hidden;
@@ -1111,13 +1109,17 @@
       justify-content: center;
       overscroll-behavior: none;
       touch-action: none;
-      transition: background-color 0.24s ease, opacity 0.24s ease;
+      opacity: 0;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      transition: opacity 0.28s var(--ease-spring);
     }
 
     .ios-sheet-backdrop.open {
       display: flex;
       pointer-events: auto;
       visibility: visible;
+      opacity: 1;
     }
 
     .ios-sheet-backdrop:not(.open) {
@@ -1128,8 +1130,6 @@
 
     .ios-sheet-backdrop.dragging {
       transition: none;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
     }
 
     .ios-sheet {
@@ -1145,9 +1145,12 @@
       overscroll-behavior-y: contain;
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      filter: none;
       transform: translate3d(0, 100%, 0);
       will-change: transform;
-      transition: transform 0.32s var(--ease-spring);
+      transition: transform 0.34s var(--ease-spring);
     }
 
     .ios-sheet-backdrop.open .ios-sheet {
@@ -3052,7 +3055,7 @@ function doPost(e) {
     }
 
     /* =========================================================================
-       7. iOS BOTTOM SHEET MODAL OPEN, LOCK & SWIPE-DOWN DISMISSAL
+       7. iOS BOTTOM SHEET MODAL OPEN, LOCK & SMOOTH SWIPE-DOWN DISMISSAL
        ========================================================================= */
     function getOpenSheets() {
       return Array.from(document.querySelectorAll(".ios-sheet-backdrop.open")).filter(
@@ -3075,7 +3078,6 @@ function doPost(e) {
         backdrop._closeTimer = null;
       }
 
-      // Close any other open sheets first so a single active sheet owns the modal lock
       document.querySelectorAll(".ios-sheet-backdrop.open").forEach((other) => {
         if (other.id !== backdropId) {
           closeSheet(other.id, true);
@@ -3084,7 +3086,7 @@ function doPost(e) {
 
       backdrop.dataset.closing = "false";
       backdrop.classList.remove("dragging");
-      backdrop.style.backgroundColor = "";
+      backdrop.style.opacity = "";
       if (sheet) {
         sheet.classList.remove("dragging");
         sheet.style.transform = "translate3d(0, 100%, 0)";
@@ -3096,6 +3098,7 @@ function doPost(e) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           if (sheet && backdrop.classList.contains("open") && backdrop.dataset.closing !== "true") {
+            backdrop.style.opacity = "1";
             sheet.style.transform = "translate3d(0, 0, 0)";
           }
         });
@@ -3115,7 +3118,7 @@ function doPost(e) {
       if (instant || !sheet) {
         backdrop.classList.remove("open", "dragging");
         backdrop.dataset.closing = "false";
-        backdrop.style.backgroundColor = "";
+        backdrop.style.opacity = "";
         if (sheet) {
           sheet.classList.remove("dragging");
           sheet.style.transform = "translate3d(0, 100%, 0)";
@@ -3127,7 +3130,7 @@ function doPost(e) {
       backdrop.dataset.closing = "true";
       backdrop.classList.remove("dragging");
       sheet.classList.remove("dragging");
-      backdrop.style.backgroundColor = "rgba(0, 0, 0, 0)";
+      backdrop.style.opacity = "0";
       sheet.style.transform = "translate3d(0, 100%, 0)";
 
       backdrop._closeTimer = setTimeout(() => {
@@ -3135,11 +3138,11 @@ function doPost(e) {
         if (backdrop.dataset.closing === "true") {
           backdrop.classList.remove("open");
           backdrop.dataset.closing = "false";
-          backdrop.style.backgroundColor = "";
+          backdrop.style.opacity = "";
           sheet.style.transform = "translate3d(0, 100%, 0)";
           syncBodyModalLock();
         }
-      }, 280);
+      }, 340);
     }
 
     function attachSheetSwipeDown(backdropId) {
@@ -3156,6 +3159,16 @@ function doPost(e) {
       let startTime = 0;
       let deltaY = 0;
       let decided = false;
+      let rafPending = false;
+
+      const applyDragFrame = () => {
+        rafPending = false;
+        if (!tracking || !decided) return;
+        const clampedDy = Math.max(0, deltaY);
+        sheet.style.transform = `translate3d(0, ${clampedDy}px, 0)`;
+        const fadeRatio = Math.max(0, 1 - clampedDy / 360);
+        backdrop.style.opacity = fadeRatio.toFixed(3);
+      };
 
       const onStart = (e, fromDragZone) => {
         if (backdrop.dataset.closing === "true") return;
@@ -3182,6 +3195,8 @@ function doPost(e) {
           if (Math.abs(dy) < 6) return;
           if (dy > 0) {
             decided = true;
+            backdrop.classList.add("dragging");
+            sheet.classList.add("dragging");
           } else {
             tracking = false;
             return;
@@ -3190,29 +3205,26 @@ function doPost(e) {
 
         if (dy <= 0) {
           deltaY = 0;
-          sheet.style.transform = "translate3d(0, 0, 0)";
-          backdrop.style.backgroundColor = "rgba(0, 0, 0, 0.36)";
-          return;
+        } else {
+          if (e.cancelable) e.preventDefault();
+          deltaY = dy;
         }
 
-        if (e.cancelable) e.preventDefault();
-        deltaY = dy;
-        backdrop.classList.add("dragging");
-        sheet.classList.add("dragging");
-        sheet.style.transform = `translate3d(0, ${deltaY}px, 0)`;
-
-        const fadeRatio = Math.max(0, 1 - deltaY / 320);
-        backdrop.style.backgroundColor = `rgba(0, 0, 0, ${(0.36 * fadeRatio).toFixed(3)})`;
+        if (!rafPending) {
+          rafPending = true;
+          requestAnimationFrame(applyDragFrame);
+        }
       };
 
       const onEnd = () => {
         if (!tracking) return;
         tracking = false;
+        rafPending = false;
 
         if (!decided) return;
 
         const elapsedMs = Math.max(16, performance.now() - startTime);
-        const velocity = deltaY / elapsedMs; // px per ms
+        const velocity = deltaY / elapsedMs;
         const shouldDismiss = deltaY > 110 || (deltaY > 45 && velocity > 0.55);
 
         backdrop.classList.remove("dragging");
@@ -3221,13 +3233,13 @@ function doPost(e) {
         if (shouldDismiss) {
           closeSheet(backdropId, false);
         } else {
-          backdrop.style.backgroundColor = "rgba(0, 0, 0, 0.36)";
+          backdrop.style.opacity = "1";
           sheet.style.transform = "translate3d(0, 0, 0)";
           setTimeout(() => {
             if (backdrop.classList.contains("open") && backdrop.dataset.closing !== "true") {
-              backdrop.style.backgroundColor = "";
+              backdrop.style.opacity = "";
             }
-          }, 260);
+          }, 340);
         }
         deltaY = 0;
       };
